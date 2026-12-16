@@ -81,15 +81,6 @@ def _load_state_dict(path: Path) -> Dict[str, np.ndarray]:
     return OrderedDict((k, _to_numpy(v)) for k, v in state.items())
 
 
-def _lm_source_arch(lm_source) -> str:
-    p = Path(str(lm_source))
-    cfg = p / "config.json" if p.is_dir() else p.parent / "config.json"
-    if not cfg.is_file():
-        return ""
-    archs = json.loads(cfg.read_text()).get("architectures") or []
-    return archs[0] if archs else ""
-
-
 class MossAudioConverter(BaseConverter):
     """MOSS-Audio-Tokenizer (Nano + full) converter.
 
@@ -363,8 +354,8 @@ class MossAudioConverter(BaseConverter):
 
         if self.lm_source is not None:
             from .lm_adaptor import dump_lm_into
-            dump_lm_into(writer, self.lm_source, verbose=self.verbose)
-            if _lm_source_arch(self.lm_source) == "MossTTSNanoForCausalLM":
+            lm_arch = dump_lm_into(writer, self.lm_source, verbose=self.verbose)
+            if lm_arch == "MossTTSNanoForCausalLM":
                 # Voices of MOSS-TTS-Nano are the reference clip's codes (`ref_codes`,
                 # codec_speaker_from_audio: resample to the codec rate, mono copied to
                 # every channel, encode).  The hash covers the encoder + quantizer.

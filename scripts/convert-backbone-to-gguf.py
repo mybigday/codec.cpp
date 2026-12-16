@@ -80,11 +80,14 @@ def resolve_source(src: str) -> Path:
     if p.is_dir():
         return p
     from huggingface_hub import snapshot_download
-    local = snapshot_download(
-        repo_id=src,
-        allow_patterns=["*.safetensors", "*.json", "*.txt", "merges.txt"],
-    )
-    return Path(local)
+    # *.model: SentencePiece tokenizers (MOSS-TTS-Nano's tokenizer.model).
+    patterns = ["*.safetensors", "*.json", "*.txt", "*.model"]
+    local = Path(snapshot_download(repo_id=src, allow_patterns=patterns))
+    if not any(local.glob("*.safetensors")):
+        # PyTorch-only checkpoints (MOSS-TTS-Nano-100M ships pytorch_model.bin);
+        # repos with safetensors never download their .bin duplicates.
+        local = Path(snapshot_download(repo_id=src, allow_patterns=patterns + ["pytorch_model*.bin"]))
+    return local
 
 
 def load_state_dict(d: Path) -> Dict[str, torch.Tensor]:

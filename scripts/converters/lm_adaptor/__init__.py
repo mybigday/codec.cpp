@@ -20,13 +20,20 @@ from typing import Any, Dict, Tuple
 import numpy as np
 
 
-def dump_lm_into(writer, lm_source, *, verbose: bool = False) -> None:
+def dump_lm_into(writer, lm_source, *, verbose: bool = False) -> str:
     """Load an LM-source checkpoint, dispatch to the right handler, and
-    write `lm.*` + `codec.lm.*` into the supplied GGUFWriter."""
+    write `lm.*` + `codec.lm.*` into the supplied GGUFWriter.  Returns the
+    source's `architectures[0]` (as resolved here, so a caller never has to
+    resolve the source a second time)."""
     sd, cfg = _load_lm_source(lm_source, verbose=verbose)
 
     archs = cfg.get("architectures") or []
     arch = archs[0] if archs else ""
+    _dump_arch(writer, sd, cfg, arch, verbose=verbose)
+    return arch
+
+
+def _dump_arch(writer, sd, cfg, arch: str, *, verbose: bool) -> None:
 
     if arch in {"MossTTSDForCausalLM", "MossTTSDelayModel", "AsteroidTTSModel"}:
         from . import moss_ttsd
@@ -67,19 +74,32 @@ def dump_lm_into(writer, lm_source, *, verbose: bool = False) -> None:
 # loader
 # ---------------------------------------------------------------------
 
+# What an LM source needs from the Hub: weights, configs, remote code and a
+# SentencePiece model (MOSS-TTS-Nano writes its prompt template and text
+# normalizer from `tokenizer.model`).
+_LM_SOURCE_PATTERNS = ["*.safetensors", "*.json", "*.py", "*.model"]
+
+
+def resolve_lm_source(lm_source) -> Path:
+    """A local path as is; a HF repo id → its snapshot directory.  Repos that
+    ship no safetensors (MOSS-TTS-Nano-100M: `pytorch_model.bin`) get their
+    PyTorch weights too; repos with both download only the safetensors."""
+    if isinstance(lm_source, Path) or _looks_like_path(lm_source):
+        return Path(lm_source)
+    from huggingface_hub import snapshot_download
+    local = Path(snapshot_download(repo_id=str(lm_source), allow_patterns=_LM_SOURCE_PATTERNS))
+    if not any(local.glob("*.safetensors")):
+        local = Path(snapshot_download(repo_id=str(lm_source),
+                                       allow_patterns=_LM_SOURCE_PATTERNS + ["pytorch_model*.bin"]))
+    return local
+
+
 def _load_lm_source(lm_source, *, verbose: bool = False) -> Tuple[Dict[str, np.ndarray], Dict[str, Any]]:
     """Resolve `lm_source` (a local dir/file path or a HF repo id) into
     (state_dict, config) tuples.  Mirrors the codec converters' approach
     so users can pass either."""
 
-    if isinstance(lm_source, Path) or _looks_like_path(lm_source):
-        local = Path(lm_source)
-    else:
-        from huggingface_hub import snapshot_download
-        local = Path(snapshot_download(
-            repo_id=str(lm_source),
-            allow_patterns=["*.safetensors", "*.json", "*.py"],
-        ))
+    local = resolve_lm_source(lm_source)
 
     # Chatterbox doesn't ship a config.json (the T3 weights live in
     # `t3_cfg.safetensors` / `t3_mtl23ls_*.safetensors`) — auto-detect

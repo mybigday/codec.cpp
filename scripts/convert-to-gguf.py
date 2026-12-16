@@ -39,8 +39,7 @@ LM_SOURCE_TO_CODEC: dict = {
     "Qwen3TTSForConditionalGeneration":"qwen3_tts_tokenizer",  # Qwen3-TTS-12Hz-* (residual_depth_ar)
     "Lfm2AudioForConditionalGeneration":"mimi",                # LFM2-Audio-1.5B uses kyutai/mimi externally
     "ChatterboxT3":                    "chatterbox_s3g",       # ResembleAI Chatterbox (T3 + S3G)
-    # MossTTSNanoForCausalLM uses a depth-AR (local_transformer) adaptor;
-    # pending codec_lm M3 (residual_depth_ar).
+    "MossTTSNanoForCausalLM":          "moss_audio",           # MOSS-TTS-Nano (residual_depth_ar, GPT-2 depth)
 }
 
 # When the user points at an LM source directly (e.g. `--model-id
@@ -53,11 +52,11 @@ LM_SOURCE_DEFAULT_CODEC_REPO: dict = {
     "MossTTSDelayModel":                "OpenMOSS-Team/MOSS-Audio-Tokenizer", # v1.0 / MOSS-TTS processor default
     "Qwen3TTSForConditionalGeneration": "Qwen/Qwen3-TTS-Tokenizer-12Hz",     # Qwen3-TTS-12Hz-* official codec pairing
     "Lfm2AudioForConditionalGeneration":"kyutai/mimi",                       # LFM2-Audio README: "Audio tokenizer: Mimi"
+    "MossTTSNanoForCausalLM":           "OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano",  # modeling_moss_tts_nano.py default
 }
 
-# Codec converters that accept an `lm_source=...` kwarg.  Currently both
-# MOSS-Audio-Tokenizer and XY-Tokenizer pair with MOSS-TTS-family LMs;
-# more codecs will join when M3+ adds residual_depth_ar models.
+# Codec converters that accept an `lm_source=...` kwarg (they call
+# `dump_lm_into` after writing their codec section).
 LM_SOURCE_CAPABLE_CONVERTERS = {"xy_tokenizer", "moss_audio", "qwen3_tts_tokenizer",
                                 "mimi", "chatterbox_s3g"}
 
@@ -478,6 +477,10 @@ Supported models: mimi, dac, wavtokenizer, qwen3_tts_tokenizer, chatterbox_s3t, 
                 f"writing their codec section (see XYTokenizerConverter / "
                 f"MossAudioConverter for reference)."
             )
+        # Resolve a HF repo id to its snapshot once: the precision policy below
+        # reads the LM checkpoint's dtype, which must be on disk by then.
+        from converters.lm_adaptor import resolve_lm_source
+        args.lm_source = str(resolve_lm_source(args.lm_source))
         converter_kwargs["lm_source"] = args.lm_source
 
     converter = converter_class(**converter_kwargs)
