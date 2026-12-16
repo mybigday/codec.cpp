@@ -89,9 +89,14 @@ def write_wav_pcm16(path: Path, pcm: np.ndarray, sr: int) -> None:
 # --- llama.cpp backbone (llama-cpp-python) -----------------------------
 
 
-def asr_cer(wav, ref, lang):
+_WHISPER: list = []
+
+
+def asr_cer(wav, ref, lang, prompt=None):
     """Best-effort Whisper transcript + CER vs `ref`: (text, cer), or None
-    when torch / transformers / the model are unavailable."""
+    when torch / transformers / the model are unavailable.  `prompt` primes the
+    decoder (e.g. "以下是普通话的句子。" keeps Mandarin in simplified characters,
+    which the CER compares character by character)."""
     try:
         import torch  # noqa
         from transformers import WhisperForConditionalGeneration, WhisperProcessor
@@ -102,12 +107,16 @@ def asr_cer(wav, ref, lang):
         if sr != 16000:
             import librosa
             x = librosa.resample(x, orig_sr=sr, target_sr=16000)
-        m = "openai/whisper-large-v3-turbo"
-        proc = WhisperProcessor.from_pretrained(m)
-        model = WhisperForConditionalGeneration.from_pretrained(m)
+        if not _WHISPER:
+            m = "openai/whisper-large-v3-turbo"
+            _WHISPER[:] = [WhisperProcessor.from_pretrained(m), WhisperForConditionalGeneration.from_pretrained(m)]
+        proc, model = _WHISPER
         inp = proc(x, sampling_rate=16000, return_tensors="pt")
-        ids = model.generate(inp.input_features, language=lang, task="transcribe")
+        kw = {"prompt_ids": torch.tensor(proc.get_prompt_ids(prompt))} if prompt else {}
+        ids = model.generate(inp.input_features, language=lang, task="transcribe", **kw)
         txt = proc.batch_decode(ids, skip_special_tokens=True)[0].strip()
+        if prompt and txt.startswith(prompt):
+            txt = txt[len(prompt):].strip()
     except Exception:
         return None
 
