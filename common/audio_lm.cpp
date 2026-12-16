@@ -407,10 +407,16 @@ static bool audio_lm_attach(audio_lm_context * ctx, std::string * err) {
     // just return NOT_SUPPORTED at observe / build time.
     ctx->lm = codec_lm_create(ctx->model);
     if (ctx->lm == nullptr) {
-        // A GGUF that declares an adaptor but fails to load it (missing or
-        // invalid metadata) is an error, not a codec-only model.
-        const char * has = meta_str(ctx, "codec.lm.has_adaptor");
-        if (has != nullptr && std::strcmp(has, "true") == 0) {
+        // A MOSS-TTS-Nano GGUF whose adaptor fails to load (missing or invalid
+        // codec.lm.moss_tts_nano.* metadata) is an error, not a codec-only
+        // model.  (Scoped to Nano: other adaptors keep the codec-only fallback.)
+        bool nano = false;
+        if (const codec_gguf_metadata * meta = codec_model_metadata(ctx->model)) {
+            for (size_t i = 0; i < meta->n_items && !nano; ++i) {
+                nano = meta->items[i].key && std::strncmp(meta->items[i].key, "codec.lm.moss_tts_nano.", 23) == 0;
+            }
+        }
+        if (nano) {
             if (err) *err = std::string("audio_lm_init: codec_lm_create: ") + codec_lm_get_create_error();
             audio_lm_free(ctx);
             return false;
