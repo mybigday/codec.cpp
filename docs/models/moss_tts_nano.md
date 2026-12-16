@@ -17,14 +17,27 @@ a 100M multilingual (zh / ja / en and more) voice-cloning TTS over
 ```bash
 # codec + LM adaptor (local transformer, embeddings, prompt template ids, the
 # tokenizer's normalizer).  The LM checkpoint is BF16: keep the adaptor BF16.
-python scripts/convert-to-gguf.py --checkpoint-path MOSS-Audio-Tokenizer-Nano \
-    --lm-source MOSS-TTS-Nano-100M --outtype F16 --lm-outtype BF16 \
+# The LM repo pairs with OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano by itself
+# (or: --checkpoint-path <MOSS-Audio-Tokenizer-Nano> --lm-source <MOSS-TTS-Nano-100M>).
+python scripts/convert-to-gguf.py --model-id OpenMOSS-Team/MOSS-TTS-Nano-100M \
+    --outtype F16 --lm-outtype BF16 \
     -o moss_tts_nano_codec.gguf            # 80 MB; + --quantization Q8_0: 62 MB
 
 # global transformer → starcoder2 backbone GGUF with the SentencePiece vocab
-python scripts/convert-backbone-to-gguf.py --model-id MOSS-TTS-Nano-100M \
+python scripts/convert-backbone-to-gguf.py --model-id OpenMOSS-Team/MOSS-TTS-Nano-100M \
     --output backbone-bf16.gguf --outtype bf16
 ```
+
+Both take a HF repo id or a local directory. The checkpoint is
+`pytorch_model.bin` (no safetensors) plus the SentencePiece `tokenizer.model`;
+the converters download both.
+
+The codec GGUF's `codec.lm.moss_tts_nano.*` keys (the template ids, the four
+control ids, both temperatures, the normalizer's charsmap) are checked when the
+model loads: a GGUF that lacks one or carries an unusable value is refused with
+the key's name, never run with a fallback. GGUFs converted before the
+temperatures were written (`text_temperature`, `audio_temperature`) must be
+reconverted.
 
 The voice is encoded by the codec's encoder, so its precision shows in the
 reference codes: equal to the reference's `batch_encode` on 96 % (F32),
@@ -75,10 +88,18 @@ The family (`common/audio_lm_family_moss_nano.cpp`) follows
   (KV cache across the 17 positions, reset per frame). The next backbone row
   is `wte[assistant_slot] + Σ audio_embeddings[k][code_k]`, the sum over the
   17 input tables.
-- long text: voice clone splits text above 50 tokens at sentence / clause
-  punctuation and joins the chunks with a 0.24 s pause; the family splits at
-  150 UTF-8 bytes (the same chunks as the reference on every test sentence)
-  and inserts the same pause. `max_frames` defaults to 300 per chunk.
+- long text: the reference's voice clone (`_split_text_into_best_sentences`)
+  counts tokens with the real tokenizer: sentences, then clauses, then a
+  binary-searched cut, packed to 50 tokens; it pauses 0.40 s after a chunk of
+  at most 4 space-separated words (so after every CJK chunk) and 0.24 s after
+  longer ones. The family approximates it with the shared byte splitter
+  (`tts_split_text`, 150 UTF-8 bytes) and a fixed 0.24 s pause, because a
+  family's `split` has no tokenizer (`codec_audio_lm_tts_split` takes no
+  vocab). The chunks differ: a sentence of more than 50 tokens but at most
+  150 bytes stays whole here, unpunctuated CJK past 150 bytes is not cut, and
+  short text with periods inside numbers or abbreviations ("3.30 p.m.") comes
+  back re-spaced ("3. 30 p. m."), where the reference keeps a single chunk
+  unchanged. `max_frames` defaults to 300 per chunk.
 - a voice is the codec speaker `ref_codes` I32 [16, T]
   (docs/codec_speaker.md): `codec_speaker_from_audio` resamples the clip to
   48 kHz in-graph (torchaudio's sinc), copies mono to both channels, encodes
@@ -182,7 +203,13 @@ depth decoder, prompt included) RTF 0.095, about 7.5 ms per 80 ms frame;
 codec decode RTF 0.051; the voice (resample + encode) 0.35 s for a 6 s clip,
 2.1 s for an 18 s one, once per voice.
 
-`tests/e2e/moss_tts_nano_smoke.py` runs the voice, two sampled syntheses
-and, with `MOSS_TTS_NANO_SRC` / `MOSS_AUDIO_TOKENIZER_SRC`, the parity checks
-above; `ttscli_synthesize_smoke.py` and `python_tts_smoke.py` have a
-`moss_tts_nano` case.
+`tests/e2e/moss_tts_nano_smoke.py` checks the prompt ids against the
+reference's (`fixtures/moss_tts_nano_prompt.json`), that broken metadata is
+refused, the voice, the stop draw (two candidates; the host chain's end rate vs
+the reference probability), and 5-seed syntheses per language with a median
+CER gate; with `MOSS_TTS_NANO_SRC` / `MOSS_AUDIO_TOKENIZER_SRC` it adds the
+backbone hidden states, two consecutive depth frames and the voice codes
+against PyTorch, and with `MOSS_TTS_NANO_CLEAN_CONVERT=1` both conversions
+from the repo id into an empty HF cache. A check without its assets reports
+SKIP (`MOSS_TTS_NANO_STRICT=1` fails on it). `ttscli_synthesize_smoke.py` and
+`python_tts_smoke.py` have a `moss_tts_nano` case.
