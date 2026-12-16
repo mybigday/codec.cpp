@@ -20,6 +20,10 @@ struct codec_lm_kind_vtable;
 void codec_lm_chatterbox_free_state(struct codec_lm * lm);
 // Free the lazily-created CosyVoice helper state (cosyvoice_lm.cpp).
 void codec_lm_cosyvoice_free_state(struct codec_lm * lm);
+// MOSS-TTS-Nano helper state (moss_tts_nano.cpp): read and validated at create
+// time; false (last_error set) when a Nano GGUF's metadata is missing or invalid.
+bool codec_lm_moss_nano_init(struct codec_lm * lm);
+void codec_lm_moss_nano_free_state(struct codec_lm * lm);
 
 struct codec_lm {
     // Borrowed; not freed by codec_lm_free.  All weights and the
@@ -39,6 +43,8 @@ struct codec_lm {
 
     // CosyVoice helper state (codec_lm_cosyvoice_*), created on first use.
     void * cosyvoice = nullptr;
+    // MOSS-TTS-Nano helper state (codec_lm_moss_nano_*), created by codec_lm_create.
+    void * moss_nano = nullptr;
 
     // Speaker-conditioning encoder info, populated from `codec.speaker.*`
     // GGUF metadata at create time.  `has_speaker_encoder = false` when

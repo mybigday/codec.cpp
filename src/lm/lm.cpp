@@ -373,10 +373,18 @@ struct codec_lm * codec_lm_create(struct codec_model * codec) {
         return nullptr;
     }
 
+    if (!codec_lm_moss_nano_init(lm)) {
+        s_codec_lm_create_error = lm->last_error;
+        if (lm->vtable->free != nullptr) lm->vtable->free(lm);
+        delete lm;
+        return nullptr;
+    }
+
     if (lm->has_speaker_encoder && !speaker_arch_init(lm)) {
         s_codec_lm_create_error = lm->last_error.empty()
             ? "codec_lm_create: speaker init returned false (no detail)"
             : lm->last_error;
+        codec_lm_moss_nano_free_state(lm);
         if (lm->vtable->free != nullptr) lm->vtable->free(lm);
         delete lm;
         return nullptr;
@@ -396,6 +404,7 @@ void codec_lm_free(struct codec_lm * lm) {
     speaker_arch_free(lm);
     codec_lm_chatterbox_free_state(lm);
     codec_lm_cosyvoice_free_state(lm);
+    codec_lm_moss_nano_free_state(lm);
     if (lm->vtable != nullptr && lm->vtable->free != nullptr) {
         lm->vtable->free(lm);
     }

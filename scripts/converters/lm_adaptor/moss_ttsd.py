@@ -21,8 +21,8 @@ All three map onto the codec_lm `parallel_heads_delay` kind: N parallel
 linear heads off the backbone hidden, no intra-step dependency, optional
 delay (always `[0, 1, …, N-1]` for MOSS-TTS).
 
-NOT covered here: `MossTTSNanoForCausalLM` (uses a `local_transformer`
-depth-AR decoder; needs codec_lm `residual_depth_ar`, pending M3).
+NOT covered here: `MossTTSNanoForCausalLM` (a `local_transformer`
+depth-AR decoder on codec_lm `residual_depth_ar`; see moss_tts_local.py).
 """
 
 from __future__ import annotations
