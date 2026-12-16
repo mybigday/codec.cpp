@@ -23,6 +23,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <string>
+#include <utility>
 
 namespace codec_common {
 namespace {
@@ -40,10 +42,14 @@ public:
     }
 
     // voice_clone splits text above 50 tokens into sentence / clause chunks
-    // (_split_text_into_best_sentences); in bytes that is about 50 CJK
-    // characters' worth (kana are about one token each), and English packs well
-    // below 50 tokens at the same size.  Chunks are joined with a 0.24 s pause
-    // (_concat_voice_clone_waveform_chunks, no trimming or fades).
+    // (_split_text_into_best_sentences, counted with the tokenizer, which a
+    // family's split() does not get); 150 bytes approximates it: about 50 CJK
+    // characters' worth (kana are about one token each), while English packs
+    // well below 50 tokens at the same size.  The reference pauses 0.24 s
+    // after a chunk of more than 4 words and 0.40 s after a shorter one (every
+    // CJK chunk); this joins with 0.24 s and no trimming or fades
+    // (_concat_voice_clone_waveform_chunks).  docs/models/moss_tts_nano.md
+    // lists where the chunks differ.
     split_params segment_split() const override { return {split_mode::clause, 150, 0}; }
     join_params  segment_join() const override { return {false, 0, 240}; }
 
@@ -82,9 +88,20 @@ public:
         if (n_cb_ != mi_->n_codebook) return fail("codebook count mismatch");
         frames_ = 0;
         min_frames_ = std::max(0, req.min_frames);
-        set_seed(CODEC_AUDIO_LM_DEFAULT_SEED);   // random unless the host sets one (codec_audio_lm_set_seed)
         stop_reason_ = "max_frames";
         audio_lm_set_uses_embed_override(alm_, true, 1);
+
+        for (const auto & span : {std::make_pair(mi_->user_prefix, mi_->n_user_prefix),
+                                  std::make_pair(mi_->no_reference, mi_->n_no_reference),
+                                  std::make_pair(mi_->after_reference, mi_->n_after_reference),
+                                  std::make_pair(mi_->assistant_prefix, mi_->n_assistant_prefix)}) {
+            for (int32_t i = 0; i < span.second; ++i) {
+                if (span.first[i] >= vocab.n_tokens()) {
+                    return fail("the prompt template's token " + std::to_string(span.first[i]) +
+                                " is outside the backbone vocab (codec and backbone GGUFs of different models?)");
+                }
+            }
+        }
 
         std::vector<alm_chunk> chunks;
         std::vector<int32_t> toks;
@@ -170,7 +187,7 @@ private:
             const float * lg = audio_lm_step_logits(alm_, &idx, &n);
             if (lg == nullptr) return fail_alm("step logits");
             logits_.assign(lg, lg + n);
-            if (cb_ == 0) present_text_slot();
+            if (cb_ == 0 && !present_text_slot()) return false;
             *v = {CODEC_AUDIO_LM_SAMPLE_HEAD, false, true, false, -1, 0, n};
             return true;
         }
@@ -193,20 +210,16 @@ private:
     // temperature (codec.lm.moss_tts_nano.audio_temperature, = general.sampling.temp): the host's temperature step
     // gives the reference's draw exactly, provided the chain keeps both (top_p 1, the model's required setting;
     // with top_p < 1 the end is cut while its probability is below 1 - top_p and generations run long).
-    void present_text_slot() {
+    bool present_text_slot() {
         const int32_t n = (int32_t) logits_.size(), end = mi_->audio_end, slot = mi_->assistant_slot;
-        if (end < 0 || end >= n || slot < 0 || slot >= n) return;
-        auto kv = [&](const char * key, float dflt) {
-            const char * v = audio_lm_meta_str(alm_, key);
-            return v ? std::strtof(v, nullptr) : dflt;
-        };
-        const double t_text = kv("codec.lm.moss_tts_nano.text_temperature", 1.5f);
-        const double t_host = kv("codec.lm.moss_tts_nano.audio_temperature", 1.7f);
+        if (end >= n || slot >= n) return fail("the text slot's head is smaller than its control token ids");
+        const double t_text = mi_->text_temperature;
+        const double t_host = mi_->audio_temperature;
         const double d = (double) logits_[(size_t) end] - (double) logits_[(size_t) slot];
         std::fill(logits_.begin(), logits_.end(), -INFINITY);
         if (frames_ < min_frames_) {   // min_frames not reached: continue only
             logits_[(size_t) slot] = 0.0f;
-            return;
+            return true;
         }
         // log-sigmoid at text_temperature, times the host temperature (the host divides by it)
         const double x = d / t_text;
@@ -214,6 +227,7 @@ private:
         const double log_cont = log_end - x;
         logits_[(size_t) end]  = (float) (log_end * t_host);
         logits_[(size_t) slot] = (float) (log_cont * t_host);
+        return true;
     }
 
     // The voice's reference codes: I32 [n_q, T] with n_q = n_codebook - 1.

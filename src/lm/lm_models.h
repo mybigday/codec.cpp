@@ -242,7 +242,8 @@ enum codec_status codec_lm_flow_speaker_rows(
 // [user_slot, codes...]; without a voice "None" (no_reference) stands in for
 // <|audio_start|> rows <|audio_end|>.  Each generated frame's row is
 // [assistant_slot, codes...]; codebook 0 = audio_end stops the generation.
-// Returns NULL when the model is not MOSS-TTS-Nano (no codec.lm.moss_tts_nano.*).
+// Returns NULL when the model is not MOSS-TTS-Nano (no codec.lm.moss_tts_nano.*);
+// a Nano GGUF with missing or invalid metadata fails codec_lm_create instead.
 struct codec_lm_moss_nano_info {
     int32_t hidden_dim;
     int32_t n_codebook;              // 17: the text slot + 16 RVQ codebooks
@@ -254,7 +255,8 @@ struct codec_lm_moss_nano_info {
     const int32_t * no_reference;     int32_t n_no_reference;
     const int32_t * after_reference;  int32_t n_after_reference;
     const int32_t * assistant_prefix; int32_t n_assistant_prefix;
-    int32_t has_text_norm;           // 1: codec_lm_moss_nano_normalize_text applies the charsmap
+    float   text_temperature;        // the text slot's (stop decision's) sampling temperature
+    float   audio_temperature;       // the codebooks' = the host's temperature
 };
 
 const struct codec_lm_moss_nano_info * codec_lm_moss_nano_get_info(struct codec_lm * lm);

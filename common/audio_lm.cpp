@@ -406,6 +406,16 @@ static bool audio_lm_attach(audio_lm_context * ctx, std::string * err) {
     // dac.gguf) still work for decode_audio paths — the AR-side hooks
     // just return NOT_SUPPORTED at observe / build time.
     ctx->lm = codec_lm_create(ctx->model);
+    if (ctx->lm == nullptr) {
+        // A GGUF that declares an adaptor but fails to load it (missing or
+        // invalid metadata) is an error, not a codec-only model.
+        const char * has = meta_str(ctx, "codec.lm.has_adaptor");
+        if (has != nullptr && std::strcmp(has, "true") == 0) {
+            if (err) *err = std::string("audio_lm_init: codec_lm_create: ") + codec_lm_get_create_error();
+            audio_lm_free(ctx);
+            return false;
+        }
+    }
     if (ctx->lm != nullptr) {
         ctx->state = codec_lm_state_new(ctx->lm);
         const codec_lm_info * info = codec_lm_get_info(ctx->lm);
